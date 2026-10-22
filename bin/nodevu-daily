@@ -1,7 +1,8 @@
 #!/bin/zsh
 #
 # bin/nodevu-daily — update fnm's `lts` and `latest` Node versions, then point every
-# .nvmrc under $nvmrc_sync_roots (zsh/custom/nvmrc-sync.zsh) at them.
+# .nvmrc under $nvmrc_sync_roots (zsh/custom/nvmrc-sync.zsh) at them, creating one on
+# `lts` for a project that has a package.json and no .nvmrc.
 #
 # Run every day at 03:00 by launchd/dev.dotfiles.nodevu-daily.plist. If the Mac sleeps at
 # 03:00, launchd runs it once when the Mac wakes. Log: ~/Library/Logs/nodevu-daily.log.
