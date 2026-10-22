@@ -11,6 +11,7 @@
 #   Top-level entries of each package. A tracked directory becomes one
 #   directory symlink (e.g. ~/.claude/skills → ~/dev/projects/personal/claude-code/skills).
 #   A tracked file becomes a file symlink (e.g. ~/.zshenv).
+#   Exception: launchd/ plists are copied into ~/Library/LaunchAgents, see copy_pkg.
 #
 # USAGE
 #   ~/.dotfiles/bootstrap/symlink.sh              apply
@@ -88,8 +89,39 @@ link_pkg() {
   done <<< "$entries"
 }
 
+# Like link_pkg, but copies each tracked file. For launchd plists: no man page or Apple
+# document says launchd loads a symlinked plist at login (`man launchctl` states only the
+# owner and write rules), and a regular file is what it is documented to read. The rm
+# first replaces a symlink left by an earlier run, which cp would otherwise write through.
+copy_pkg() {
+  local pkg="$1" target="$2"
+  [[ -d "$SRC/$pkg" ]] || { printf '  ~ skip %-14s (missing dir)\n' "$pkg"; return; }
+
+  local entries
+  entries=$(git -C "$SRC/$pkg" ls-files 2>/dev/null)
+  if [[ -z "$entries" ]]; then
+    printf '  ~ skip %-14s (no tracked files)\n' "$pkg"
+    return
+  fi
+
+  printf '→ %-14s → %s (copied)\n' "$pkg" "$target"
+  [[ -n "$DRY" ]] || mkdir -p "$target"
+
+  while IFS= read -r entry; do
+    local dest="$target/$entry"
+    local src="$SRC/$pkg/$entry"
+    if [[ -n "$DRY" ]]; then
+      printf '    would copy: %s → %s\n' "$src" "$dest"
+    else
+      rm -f "$dest"
+      cp "$src" "$dest"
+      printf '    copied: %s\n' "$dest"
+    fi
+  done <<< "$entries"
+}
+
 # $HOME
-link_pkg zsh          "$HOME"
+link_pkg zsh         "$HOME"
 link_pkg git          "$HOME"
 link_pkg tmux         "$HOME"
 link_pkg nano         "$HOME"
@@ -115,7 +147,7 @@ link_pkg yt-dlp       "$HOME/.config/yt-dlp"
 
 # macOS-specific
 link_pkg keybindings  "$HOME/Library/KeyBindings"
-link_pkg launchd      "$HOME/Library/LaunchAgents"
+copy_pkg launchd      "$HOME/Library/LaunchAgents"
 # rtk reads this path and ONLY this path — no --config flag, no RTK_CONFIG env
 # var, and XDG_CONFIG_HOME is ignored (all three measured 2026-08-12), so a
 # symlink is the only way to track it.

@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Runs bin/nodevu-daily every day at 03:00: update fnm's lts and latest Node versions,
      then sync the .nvmrc files. If the Mac sleeps at 03:00, launchd runs it once when the
-     Mac wakes. Linked into ~/Library/LaunchAgents by bootstrap/symlink.sh; load it with
+     Mac wakes. Copied, not linked, into ~/Library/LaunchAgents by bootstrap/symlink.sh;
+     after editing this file, re-run symlink.sh, then launchctl bootout and load it with
      launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.dotfiles.nodevu-daily.plist -->
 <plist version="1.0">
 <dict>
