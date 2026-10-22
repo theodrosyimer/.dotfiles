@@ -47,6 +47,102 @@ function _node_verify_tooling() {
   return $exit_code
 }
 
+function _node_error() {
+  printf "%b\n" "$RED$1$RESET" >&2
+  return 1
+}
+
+# `fnm use` refuses to run without `fnm env`, and no shell runs it any more: the shims in
+# ~/.local/bin (node-shims/fnm-exec) pick the version per command. So each update runs in a
+# subshell with its own `fnm env`, which keeps the switch out of the calling shell, and the
+# trap deletes the multishell link `fnm env` creates (see fnm-purge-multishells.zsh).
+function _node_with_fnm_env() (
+  eval "$(fnm env --shell zsh)" || { _node_error "fnm env failed"; return 1; }
+  trap 'rm -f "$FNM_MULTISHELL_PATH"' EXIT
+  "$@"
+)
+
+function _node_update_lts() {
+  printf "%b\n\n" "$BLUE""Processing LTS version update...$RESET"
+
+  local versions=("${(f)$(fnm list-remote --lts)}")
+  local latest_lts_version=${(s: :)versions[-1]% *}
+  local previous_lts_version=$(fnm list | grep "lts" | awk '{print $2}')
+
+  printf "%b\n" "$CYAN""Latest LTS version: $RESET$latest_lts_version"
+
+  if [[ "$previous_lts_version" == "$latest_lts_version" ]]; then
+    printf "%b\n" "$GREEN""Latest LTS version $latest_lts_version is already installed$RESET"
+    return 0
+  fi
+
+  # Install LTS version if not already installed
+  if ! fnm list | grep -q "$latest_lts_version"; then
+    printf "%b\n" "$YELLOW""Installing LTS version: $RESET$latest_lts_version"
+    fnm install "$latest_lts_version" || { _node_error "Failed to install LTS version $latest_lts_version"; return 1; }
+  else
+    printf "%b\n" "$GREEN""LTS version $latest_lts_version already installed$RESET"
+  fi
+
+  # Update LTS alias
+  fnm alias "$latest_lts_version" "lts"
+  printf "%b\n" "$GREEN""Aliased 'lts' to $RESET$latest_lts_version"
+
+  # Switch before installing the tooling so it lands on the new version.
+  fnm use "$latest_lts_version" || { _node_error "Failed to switch to LTS version $latest_lts_version"; return 1; }
+  _node_install_global_tooling || { _node_error "Failed to install global tooling on $latest_lts_version"; return 1; }
+  # Verify while the new version is the active one. A failure keeps the previous LTS.
+  _node_verify_tooling || return 1
+
+  # Uninstall previous aliased "lts" version - safe now that it is not the active one
+  printf "\n%b\n" "$YELLOW""Previous LTS version: $RESET$previous_lts_version"
+  if [[ -n "$previous_lts_version" ]]; then
+    printf "%b\n" "$YELLOW""Uninstalling previous LTS version: $RESET$previous_lts_version"
+    fnm uninstall "$previous_lts_version" 2>/dev/null || true
+  fi
+}
+
+function _node_update_latest() {
+  printf "%b\n\n" "$BLUE""Processing latest version update...$RESET"
+
+  local previous_latest_version=$(fnm list | grep "latest" | awk '{print $2}')
+  local node_latest_version=$(fnm ls-remote --latest)
+  printf "%b\n" "$CYAN""Latest version: $RESET$node_latest_version"
+
+  if [[ "$previous_latest_version" == "$node_latest_version" ]]; then
+    printf "%b\n" "$GREEN""Latest version $node_latest_version is already installed$RESET"
+    return 0
+  fi
+
+  # Install latest version if not already installed
+  if ! fnm list | grep -q "$node_latest_version"; then
+    printf "%b\n" "$YELLOW""Installing latest version: $RESET$node_latest_version"
+    fnm install "$node_latest_version" || { _node_error "Failed to install latest version $node_latest_version"; return 1; }
+  else
+    printf "%b\n" "$GREEN""Latest version $node_latest_version already installed$RESET"
+  fi
+
+  # Update latest alias
+  fnm alias "$node_latest_version" "latest"
+  printf "%b\n" "$GREEN""Aliased 'latest' to $RESET$node_latest_version"
+
+  # Switch before installing the tooling, so corepack/pnpm/npq land on the new version
+  # instead of on the old one we are about to uninstall.
+  fnm use "$node_latest_version" || { _node_error "Failed to switch to latest version $node_latest_version"; return 1; }
+  fnm default "$node_latest_version"
+  printf "%b\n" "$GREEN""Switched to latest version: $RESET$node_latest_version"
+
+  _node_install_global_tooling || { _node_error "Failed to install global tooling on $node_latest_version"; return 1; }
+
+  # Uninstall previous aliased "latest" version - safe now that it is not the active one
+  if [[ -n "$previous_latest_version" ]]; then
+    printf "%b\n" "$YELLOW""Uninstalling previous latest version: $RESET$previous_latest_version"
+    fnm uninstall "$previous_latest_version" 2>/dev/null || true
+  fi
+
+  _node_verify_tooling || return 1
+}
+
 function node_version_updater() {
   local flag_help flag_lts flag_latest
   local usage=(
@@ -69,107 +165,14 @@ function node_version_updater() {
     flag_lts=true
   fi
 
-  error_exit() {
-    printf "%b\n" "$RED$1$RESET" >&2
-    return 1
-  }
-
-  # Handle LTS version update
+  # Each update is its own function, so an up-to-date LTS returns from its own update
+  # only and `--lts --latest` still reaches the latest one.
   if [[ -n "$flag_lts" ]]; then
-    printf "%b\n\n" "$BLUE""Processing LTS version update...$RESET"
-
-    local versions=("${(f)$(fnm list-remote --lts)}")
-    local latest_lts_version=${(s: :)versions[-1]% *}
-    local previous_lts_version=$(fnm list | grep "lts" | awk '{print $2}')
-    local original_version=$(fnm current)
-
-    printf "%b\n" "$CYAN""Latest LTS version: $RESET$latest_lts_version"
-
-    # if the latest LTS version is the same as the current version, exit
-    if [[ "$previous_lts_version" == "$latest_lts_version" ]]; then
-      printf "%b\n" "$GREEN""Latest LTS version $latest_lts_version is already installed$RESET"
-      return 0
-    fi
-
-    # Install LTS version if not already installed
-    if ! fnm list | grep -q "$latest_lts_version"; then
-      printf "%b\n" "$YELLOW""Installing LTS version: $RESET$latest_lts_version"
-      fnm install "$latest_lts_version" || error_exit "Failed to install LTS version $latest_lts_version"
-    else
-      printf "%b\n" "$GREEN""LTS version $latest_lts_version already installed$RESET"
-    fi
-
-    # Update LTS alias
-    fnm alias "$latest_lts_version" "lts"
-    printf "%b\n" "$GREEN""Aliased 'lts' to $RESET$latest_lts_version"
-
-    # Switch before installing the tooling so it lands on the new version, then restore
-    # the version that was active before.
-    fnm use "$latest_lts_version" || { error_exit "Failed to switch to LTS version $latest_lts_version"; return 1; }
-    _node_install_global_tooling || { error_exit "Failed to install global tooling on $latest_lts_version"; return 1; }
-    # Verify while the new version is still the active one: after the restore below, the
-    # check would read the restored version's tooling. A failure keeps the previous LTS.
-    _node_verify_tooling || return 1
-
-    # Uninstall previous aliased "lts" version - safe now that it is not the active one
-    printf "\n%b\n" "$YELLOW""Previous LTS version: $RESET$previous_lts_version"
-    if [[ -n "$previous_lts_version" && "$previous_lts_version" != "$latest_lts_version" ]]; then
-      printf "%b\n" "$YELLOW""Uninstalling previous LTS version: $RESET$previous_lts_version"
-      fnm uninstall "$previous_lts_version" 2>/dev/null || true
-    fi
-
-    if [[ -n "$original_version" && "$original_version" != "none" && "$original_version" != "system" \
-          && "$original_version" != "$latest_lts_version" ]]; then
-      if [[ "$original_version" == "$previous_lts_version" ]]; then
-        printf "%b\n" "$YELLOW""$original_version was uninstalled, staying on $latest_lts_version$RESET"
-      else
-        fnm use "$original_version"
-        printf "%b\n" "$CYAN""Restored active version: $RESET$original_version"
-      fi
-    fi
+    _node_with_fnm_env _node_update_lts || return 1
   fi
 
-  # Handle latest version update
   if [[ -n "$flag_latest" ]]; then
-    printf "%b\n\n" "$BLUE""Processing latest version update...$RESET"
-
-    local previous_latest_version=$(fnm list | grep "latest" | awk '{print $2}')
-    local node_latest_version=$(fnm ls-remote --latest)
-    printf "%b\n" "$CYAN""Latest version: $RESET$node_latest_version"
-
-    # if the latest version is the same as the current version, exit
-    if [[ "$previous_latest_version" == "$node_latest_version" ]]; then
-      printf "%b\n" "$GREEN""Latest version $node_latest_version is already installed$RESET"
-      return 0
-    fi
-
-    # Install latest version if not already installed
-    if ! fnm list | grep -q "$node_latest_version"; then
-      printf "%b\n" "$YELLOW""Installing latest version: $RESET$node_latest_version"
-      fnm install "$node_latest_version" || error_exit "Failed to install latest version $node_latest_version"
-    else
-      printf "%b\n" "$GREEN""Latest version $node_latest_version already installed$RESET"
-    fi
-
-    # Update latest alias
-    fnm alias "$node_latest_version" "latest"
-    printf "%b\n" "$GREEN""Aliased 'latest' to $RESET$node_latest_version"
-
-    # Switch before installing the tooling, so corepack/pnpm/npq land on the new version
-    # instead of on the old one we are about to uninstall.
-    fnm use "$node_latest_version" || { error_exit "Failed to switch to latest version $node_latest_version"; return 1; }
-    fnm default "$node_latest_version"
-    printf "%b\n" "$GREEN""Switched to latest version: $RESET$node_latest_version"
-
-    _node_install_global_tooling || { error_exit "Failed to install global tooling on $node_latest_version"; return 1; }
-
-    # Uninstall previous aliased "latest" version - safe now that it is not the active one
-    if [[ -n "$previous_latest_version" && "$previous_latest_version" != "$node_latest_version" ]]; then
-      printf "%b\n" "$YELLOW""Uninstalling previous latest version: $RESET$previous_latest_version"
-      fnm uninstall "$previous_latest_version" 2>/dev/null || true
-    fi
-
-    _node_verify_tooling || return 1
+    _node_with_fnm_env _node_update_latest || return 1
   fi
 }
 
