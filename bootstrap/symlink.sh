@@ -53,6 +53,12 @@ skip_entries() {
 link_pkg() {
   local pkg="$1" target="$2"
   [[ -d "$SRC/$pkg" ]] || { printf '  ~ skip %-14s (missing dir)\n' "$pkg"; return; }
+  # A target that is already a link to the package itself (~/.config/nvim → nvim/) would
+  # make every `ln -sfn` below write a link to itself inside the package.
+  if [[ -d "$target" && "$(cd "$target" && pwd -P)" == "$(cd "$SRC/$pkg" && pwd -P)" ]]; then
+    printf '  ~ skip %-14s (target is the package itself)\n' "$pkg"
+    return
+  fi
 
   local entries
   entries=$(git -C "$SRC/$pkg" ls-files 2>/dev/null | cut -d/ -f1 | sort -u)
