@@ -109,6 +109,7 @@ link_pkg yt-dlp       "$HOME/.config/yt-dlp"
 
 # macOS-specific
 link_pkg keybindings  "$HOME/Library/KeyBindings"
+link_pkg launchd      "$HOME/Library/LaunchAgents"
 # rtk reads this path and ONLY this path — no --config flag, no RTK_CONFIG env
 # var, and XDG_CONFIG_HOME is ignored (all three measured 2026-08-12), so a
 # symlink is the only way to track it.

@@ -1,0 +1,37 @@
+#!/bin/zsh
+#
+# bin/nodevu-daily — update fnm's `lts` and `latest` Node versions, then point every
+# .nvmrc under $nvmrc_sync_roots (zsh/custom/node.zsh) at them.
+#
+# Run every day at 03:00 by launchd/dev.dotfiles.nodevu-daily.plist. If the Mac sleeps at
+# 03:00, launchd runs it once when the Mac wakes. Log: ~/Library/Logs/nodevu-daily.log.
+# A macOS notification lists what changed; nothing is committed in the projects.
+#
+# The .nvmrc sync runs every day, not only on a Node release: it is a no-op for files
+# already current, and it also catches a project cloned since the last release.
+
+custom=$HOME/.dotfiles/zsh/custom
+source $custom/colorize.zsh
+source $custom/notify.zsh
+source $custom/node.zsh
+
+print -P "\n=== %D{%Y-%m-%d %H:%M:%S}"
+
+aliases_before=$(fnm list)
+node_version_updater --lts --latest || {
+  notify "node_version_updater failed, see ~/Library/Logs/nodevu-daily.log" "nodevu-daily"
+  exit 1
+}
+
+nvmrc_report=$(nvmrc_sync) || {
+  notify "nvmrc_sync failed, see ~/Library/Logs/nodevu-daily.log" "nodevu-daily"
+  exit 1
+}
+[[ -n $nvmrc_report ]] && print -r -- $nvmrc_report
+
+nvmrc_count=${#${(f)nvmrc_report}}
+[[ -z $nvmrc_report ]] && nvmrc_count=0
+
+if [[ "$(fnm list)" != "$aliases_before" || $nvmrc_count -gt 0 ]]; then
+  notify "lts $(node_lts_version), latest $(node_latest_version), $nvmrc_count .nvmrc updated" "nodevu-daily"
+fi

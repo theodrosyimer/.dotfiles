@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs bin/nodevu-daily every day at 03:00: update fnm's lts and latest Node versions,
+     then sync the .nvmrc files. If the Mac sleeps at 03:00, launchd runs it once when the
+     Mac wakes. Linked into ~/Library/LaunchAgents by bootstrap/symlink.sh; load it with
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.dotfiles.nodevu-daily.plist -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.dotfiles.nodevu-daily</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/zsh</string>
+		<string>/Users/ty/.dotfiles/bin/nodevu-daily</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<!-- corepack must not wait for a yes nobody types at 03:00 -->
+		<key>COREPACK_ENABLE_DOWNLOAD_PROMPT</key>
+		<string>0</string>
+	</dict>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>3</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/Users/ty/Library/Logs/nodevu-daily.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/ty/Library/Logs/nodevu-daily.log</string>
+	<key>LowPriorityIO</key>
+	<true/>
+	<key>Nice</key>
+	<integer>10</integer>
+</dict>
+</plist>
