@@ -105,6 +105,15 @@ function _node_update_lts() {
   # Uninstall previous aliased "lts" version - safe now that it is not the active one
   printf "\n%b\n" "$YELLOW""Previous LTS version: $RESET$previous_lts_version"
   if [[ -n "$previous_lts_version" ]]; then
+    # `fnm uninstall` drops every alias pointing at the version, `default` included, and
+    # the shims fall back to `default` - losing it leaves new shells with no node at all.
+    # Unlike the latest path, this one never sets `default`, so re-point it first.
+    local default_version=$(fnm default 2>/dev/null)
+    if [[ "${default_version#v}" == "${previous_lts_version#v}" ]]; then
+      printf "%b\n" "$YELLOW""'default' points at $previous_lts_version, re-pointing to $RESET$latest_lts_version"
+      fnm default "$latest_lts_version" || { _node_error "Failed to re-point 'default' to $latest_lts_version"; return 1; }
+    fi
+
     printf "%b\n" "$YELLOW""Uninstalling previous LTS version: $RESET$previous_lts_version"
     fnm uninstall "$previous_lts_version" 2>/dev/null || true
   fi
