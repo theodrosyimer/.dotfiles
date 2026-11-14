@@ -52,6 +52,14 @@ function _node_error() {
   return 1
 }
 
+# nodejs.org/dist/index.json lists prereleases (e.g. v27.0.0-alpha.0.1.0) and sorts them
+# first, so `fnm ls-remote --latest` returns an alpha. LTS lines also carry a codename
+# ("v26.13.1 (Lithium)"), so strip that before matching. Keeps plain vX.Y.Z only.
+# `--sort` defaults to asc, so the caller takes the last line.
+function _node_stable_remote_versions() {
+  fnm ls-remote | sed -nE 's/^(v[0-9]+\.[0-9]+\.[0-9]+)( \(.+\))?$/\1/p'
+}
+
 # `fnm use` refuses to run without `fnm env`, and no shell runs it any more: the shims in
 # ~/.local/bin (node-shims/fnm-exec) pick the version per command. So each update runs in a
 # subshell with its own `fnm env`, which keeps the switch out of the calling shell, and the
@@ -106,7 +114,8 @@ function _node_update_latest() {
   printf "%b\n\n" "$BLUE""Processing latest version update...$RESET"
 
   local previous_latest_version=$(fnm list | grep "latest" | awk '{print $2}')
-  local node_latest_version=$(fnm ls-remote --latest)
+  local node_latest_version=$(_node_stable_remote_versions | tail -1)
+  [[ -n "$node_latest_version" ]] || { _node_error "Could not resolve a stable latest version"; return 1; }
   printf "%b\n" "$CYAN""Latest version: $RESET$node_latest_version"
 
   if [[ "$previous_latest_version" == "$node_latest_version" ]]; then
@@ -177,7 +186,7 @@ function node_version_updater() {
 }
 
 function node_latest_version() {
-  local node_latest_version=$(fnm ls-remote --latest)
+  local node_latest_version=$(_node_stable_remote_versions | tail -1)
   printf '%s' ${node_latest_version}
 }
 
