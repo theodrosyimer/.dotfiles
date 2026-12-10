@@ -6,10 +6,24 @@ nvmrc_sync_roots=($HOME/dev/projects/oss $HOME/dev/projects/personal)
 # 27 ships, and a file on 26 must then still move to 27.
 nvmrc_sync_latest_list=$HOME/.local/state/nvmrc-sync/latest
 
+## Whether the folder belongs to a git repository whose Renovate configuration extends the
+## owner's shared preset, github>theodrosyimer/renovate-config: Renovate then keeps its .nvmrc
+## on the latest LTS by pull requests that merge by themselves (that preset's decision log,
+## D-16), and a file written here would only be an uncommitted change in the way.
+function _nvmrc_renovate_managed() {
+  local root
+  root=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
+  local -a configs=($root/{renovate.json,renovate.jsonc,renovate.json5,.renovaterc,.renovaterc.json,.renovaterc.jsonc,.renovaterc.json5,.github/renovate.json,.github/renovate.jsonc,.github/renovate.json5}(N))
+  (( $#configs )) || return 1
+  command grep -q 'github>theodrosyimer/renovate-config' $configs
+}
+
 ## Point every .nvmrc under $nvmrc_sync_roots (or the folders given) at the current
 ## fnm versions: a file on the latest major, or listed in $nvmrc_sync_latest_list, gets
 ## `latest`, every other file gets `lts`. A file keeps its `v` prefix, or its lack of one.
 ## Then gives a project with a package.json and no .nvmrc one on `lts`.
+## A project whose Renovate configuration extends the shared preset is left alone: Renovate
+## keeps its .nvmrc current (_nvmrc_renovate_managed).
 ## Prints one line per file it changes or creates, and nothing for files already current.
 function nvmrc_sync() {
   local lts=$(node_lts_version) latest=$(node_latest_version)
@@ -33,6 +47,8 @@ function nvmrc_sync() {
     # A read-only file is not a project of yours: the Go module cache (go/pkg/mod) keeps
     # third-party code read-only, .nvmrc files included.
     [[ -w "$file" ]] || continue
+    # Renovate keeps this one current, by a pull request
+    _nvmrc_renovate_managed "${file:h}" && continue
     current=${"$(<$file)"//[[:space:]]/}
     major=${${current#v}%%.*}
     target=$lts
@@ -69,6 +85,8 @@ function _nvmrc_create_missing() {
   for dir in $dirs; do
     # Read-only folders are not projects of yours, as in nvmrc_sync
     [[ -w "$dir" ]] || continue
+    # A project Renovate keeps current gets its .nvmrc committed, never one written here
+    _nvmrc_renovate_managed "$dir" && continue
     parent=$dir
     while true; do
       [[ -f "$parent/.nvmrc" ]] && continue 2
