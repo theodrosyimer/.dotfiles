@@ -119,7 +119,8 @@ function git_init() {
 
   # --- Local-only mode ---
   if [[ -n "$flag_local" ]]; then
-    if [[ -n "$(ls -A | grep -v '^.git$')" || "$had_readme" == false ]]; then
+    # `command`: an interactive shell aliases ls to eza, whose -A prints nothing here.
+    if [[ -n "$(command ls -A | command grep -v '^.git$')" || "$had_readme" == false ]]; then
       _git_init_run "$dry_run" "Would commit: \"$commit_message\"" \
         git_add_all_commit "$commit_message"
     fi
@@ -231,7 +232,8 @@ function git_init() {
   fi
 
   # --- Commit + push ---
-  if [[ -n "$(ls -A | grep -v '^.git$')" || "$had_readme" == false ]]; then
+  # `command`: an interactive shell aliases ls to eza, whose -A prints nothing here.
+  if [[ -n "$(command ls -A | command grep -v '^.git$')" || "$had_readme" == false ]]; then
     _git_init_run "$dry_run" "Would commit: \"$commit_message\"" \
       git_add_all_commit "$commit_message"
 
