@@ -70,6 +70,59 @@ function _node_with_fnm_env() (
   "$@"
 )
 
+# Folders searched for the Node version files fnm reads (.nvmrc, .node-version), and the list
+# of versions kept installed only because one of those files still names them.
+node_version_files_roots=($HOME/dev)
+node_kept_versions_list=$HOME/.local/state/node-version-updater/kept
+
+## Whether a project under $node_version_files_roots names the version, whole (26.14.0) or by
+## its major or major.minor (26, 26.14), which fnm resolves to an installed match.
+function _node_version_in_use() {
+  local version=${1#v} file value
+  for file in ${(f)"$(fd -H -t f -E node_modules -E .git '^(\.nvmrc|\.node-version)$' $node_version_files_roots 2>/dev/null)"}; do
+    value=${"$(<$file)"//[[:space:]]/}
+    value=${value#v}
+    [[ -n "$value" ]] || continue
+    [[ "$version" == "$value" || "$version" == "$value".* ]] && return 0
+  done
+  return 1
+}
+
+## Uninstalls a version the updater replaced, unless a project still names it: fnm exec, through
+## which node and pnpm run, installs nothing, and stops on a version it lacks. A kept version is
+## listed in $node_kept_versions_list, and uninstalled by a later run once nothing names it.
+function _node_uninstall_unless_used() {
+  local version=$1
+  if _node_version_in_use "$version"; then
+    printf "%b\n" "$YELLOW""Keeping $version installed: a project's .nvmrc still names it$RESET"
+    mkdir -p "${node_kept_versions_list:h}"
+    { [[ -r "$node_kept_versions_list" ]] && cat "$node_kept_versions_list"; print -r -- "$version"; } | sort -u >"$node_kept_versions_list.new"
+    mv "$node_kept_versions_list.new" "$node_kept_versions_list"
+    return 0
+  fi
+  printf "%b\n" "$YELLOW""Uninstalling $RESET$version"
+  fnm uninstall "$version" 2>/dev/null || true
+}
+
+## Uninstalls each kept version no project names any more, unless an alias (lts, latest,
+## default) points at it.
+function _node_uninstall_kept_unused() {
+  [[ -r "$node_kept_versions_list" ]] || return 0
+  local version aliased
+  local -a still_kept
+  aliased=$(fnm list)
+  for version in ${(f)"$(<$node_kept_versions_list)"}; do
+    [[ -n "$version" ]] || continue
+    if _node_version_in_use "$version" || print -r -- "$aliased" | grep -qE "${version}[[:space:]].*(lts|latest|default)"; then
+      still_kept+=("$version")
+      continue
+    fi
+    printf "%b\n" "$YELLOW""No project names $version any more, uninstalling it$RESET"
+    fnm uninstall "$version" 2>/dev/null || true
+  done
+  print -rl -- $still_kept >"$node_kept_versions_list"
+}
+
 function _node_update_lts() {
   printf "%b\n\n" "$BLUE""Processing LTS version update...$RESET"
 
@@ -114,8 +167,8 @@ function _node_update_lts() {
       fnm default "$latest_lts_version" || { _node_error "Failed to re-point 'default' to $latest_lts_version"; return 1; }
     fi
 
-    printf "%b\n" "$YELLOW""Uninstalling previous LTS version: $RESET$previous_lts_version"
-    fnm uninstall "$previous_lts_version" 2>/dev/null || true
+    printf "%b\n" "$YELLOW""Previous LTS version: $RESET$previous_lts_version"
+    _node_uninstall_unless_used "$previous_lts_version"
   fi
 }
 
@@ -154,8 +207,8 @@ function _node_update_latest() {
 
   # Uninstall previous aliased "latest" version - safe now that it is not the active one
   if [[ -n "$previous_latest_version" ]]; then
-    printf "%b\n" "$YELLOW""Uninstalling previous latest version: $RESET$previous_latest_version"
-    fnm uninstall "$previous_latest_version" 2>/dev/null || true
+    printf "%b\n" "$YELLOW""Previous latest version: $RESET$previous_latest_version"
+    _node_uninstall_unless_used "$previous_latest_version"
   fi
 
   _node_verify_tooling || return 1
@@ -192,6 +245,9 @@ function node_version_updater() {
   if [[ -n "$flag_latest" ]]; then
     _node_with_fnm_env _node_update_latest || return 1
   fi
+
+  # A version kept for a project that has since moved on goes now
+  _node_uninstall_kept_unused
 }
 
 function node_latest_version() {
