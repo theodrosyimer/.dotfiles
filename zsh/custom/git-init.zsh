@@ -89,7 +89,9 @@ function git_init() {
   local org_name="${flag_org[-1]:-}"
   local commit_message="chore: project initialization"
 
-  [[ -n "$repo_description" ]] && commit_message="chore: initial commit\n\n$repo_description"
+  # $'…' makes real newlines: in "…" a \n stays two characters, and git took the whole line as the
+  # subject ("chore: initial commit\n\n<description>").
+  [[ -n "$repo_description" ]] && commit_message=$'chore: initial commit\n\n'"$repo_description"
 
   if [[ "$dry_run" == true ]]; then
     printf "\n%b\n" "$YELLOW""=== DRY RUN — no changes will be made ===$RESET"
