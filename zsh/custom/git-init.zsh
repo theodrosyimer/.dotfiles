@@ -17,7 +17,7 @@ alias ginit='git_init'
 # Dependencies: git, gh (GitHub CLI, authenticated)
 # Provided by oh-my-zsh auto-sourcing $ZSH_CUSTOM/*.zsh
 # Uses: git_add_all_commit, git_get_current_branch_name,
-#       git_get_remote_url_from_cwd_as_https, is_installed (from git.zsh)
+#       git_get_remote_url_from_cwd_as_https (from git.zsh), is_installed (from is-installed.zsh)
 # Uses: $GREEN, $YELLOW, $RED, $RESET (from colorize.zsh)
 
 function git_create_readme_if_not_exists() {
