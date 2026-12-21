@@ -81,7 +81,7 @@ function init_package_json() {
     '.name = $name |
      .type = "module" |
      .homepage = "https://github.com/theodrosyimer/\($name)#README" |
-     .bug = "https://github.com/theodrosyimer/\($name)/issues" |
+     .bugs = "https://github.com/theodrosyimer/\($name)/issues" |
      .repository.type = "git" |
      .repository.url = "git+https://github.com/theodrosyimer/\($name).git" |
      .files = ["dist"] |
