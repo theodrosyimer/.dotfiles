@@ -5,20 +5,48 @@ alias ginit='git_init'
 # Detects existing repos, handles rollback on abort, supports dry-run.
 #
 # Flow:
-#   1. Snapshot state (.git, README.md) for rollback
+#   1. Snapshot state (.git, README.md, .gitignore) for rollback
 #   2. git init (if needed)
 #   3. Create README.md (if needed)
-#   4. If --local: commit and stop
-#   5. Check if GitHub repo exists
+#   4. Create .gitignore from GitHub's Node template (if needed, and only beside a package.json)
+#   5. If --local: commit and stop
+#   6. Check if GitHub repo exists
 #      - Exists: prompt to reuse as origin (handles origin conflicts)
 #      - New: gh repo create (personal or org)
-#   6. Commit + push
+#   7. Commit + push
 #
 # Dependencies: git, gh (GitHub CLI, authenticated)
 # Provided by oh-my-zsh auto-sourcing $ZSH_CUSTOM/*.zsh
 # Uses: git_add_all_commit, git_get_current_branch_name,
 #       git_get_remote_url_from_cwd_as_https (from git.zsh), is_installed (from is-installed.zsh)
 # Uses: $GREEN, $YELLOW, $RED, $RESET (from colorize.zsh)
+
+# GitHub's Node.gitignore, kept byte for byte in this repository: github/gitignore's Node.gitignore
+# at commit 8c427eb2060f0249cd285c8c357bfecd8d10ff56 (2026-11-07), blob 9ff2f29468b104cb0f4c8b00380413f4c7d71ea3.
+# Refresh it by hand (mkignore fetches the current one), then compare `git hash-object` with the blob.
+typeset -g _GIT_INIT_NODE_GITIGNORE="${${(%):-%x}:A:h:h:h}/git/templates/Node.gitignore"
+
+# A Node project's .gitignore, written before the first commit so node_modules/ and dist/ never
+# reach it: CI has none of the owner's global git excludes. A folder with no package.json gets none.
+function git_create_gitignore_if_not_exists() {
+  if [[ -f ".gitignore" ]]; then
+    printf "\n%b\n" "$YELLOW"".gitignore already exists, skipping creation$RESET"
+    return 0
+  fi
+
+  if [[ ! -f "package.json" ]]; then
+    printf "\n%b\n" "$YELLOW""No package.json: no Node .gitignore written$RESET"
+    return 0
+  fi
+
+  command cp "$_GIT_INIT_NODE_GITIGNORE" .gitignore || {
+    printf "\n%b\n" "$RED""Failed to copy $_GIT_INIT_NODE_GITIGNORE$RESET"
+    return 1
+  }
+
+  printf "%b\n" "$GREEN""Created .gitignore from GitHub's Node template$RESET"
+  return 0
+}
 
 function git_create_readme_if_not_exists() {
   if [[ -f "README.md" || -f "readme.md" ]]; then
@@ -100,9 +128,11 @@ function git_init() {
   # --- Snapshot pre-existing state for rollback ---
   local had_git=false
   local had_readme=false
+  local had_gitignore=false
 
   [[ -d ".git" ]] && had_git=true
   [[ -f "README.md" || -f "readme.md" ]] && had_readme=true
+  [[ -f ".gitignore" ]] && had_gitignore=true
 
   # --- Local init ---
   if git rev-parse --git-dir > /dev/null 2>&1; then
@@ -117,6 +147,11 @@ function git_init() {
       git_create_readme_if_not_exists
   else
     printf "\n%b\n" "$GREEN""README.md already exists$RESET"
+  fi
+
+  if [[ "$had_gitignore" == false ]]; then
+    _git_init_run "$dry_run" "Would create: .gitignore (GitHub's Node template, beside a package.json)" \
+      git_create_gitignore_if_not_exists || { _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"; return 1; }
   fi
 
   # --- Local-only mode ---
@@ -146,7 +181,7 @@ function git_init() {
     repo_owner="$(gh api user --jq '.login' 2>/dev/null)"
     if [[ -z "$repo_owner" ]]; then
       printf "\n%b\n" "$RED""Failed to get GitHub username. Are you authenticated with gh?$RESET"
-      [[ "$dry_run" == false ]] && _git_init_rollback "$had_git" "$had_readme"
+      [[ "$dry_run" == false ]] && _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"
       return 1
     fi
   fi
@@ -197,7 +232,7 @@ function git_init() {
             else
               printf "\n"
               printf "\n%b\n" "$RED""Aborted.$RESET"
-              _git_init_rollback "$had_git" "$had_readme"
+              _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"
               return 1
             fi
           fi
@@ -208,7 +243,7 @@ function git_init() {
       else
         printf "\n"
         printf "\n%b\n" "$RED""Aborted.$RESET"
-        _git_init_rollback "$had_git" "$had_readme"
+        _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"
         return 1
       fi
     fi
@@ -227,7 +262,7 @@ function git_init() {
 
       if ! gh repo create "${gh_args[@]}"; then
         printf "\n%b\n" "$RED""Failed to create GitHub repository$RESET"
-        _git_init_rollback "$had_git" "$had_readme"
+        _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"
         return 1
       fi
     fi
@@ -276,10 +311,16 @@ function _git_init_run() {
 
 # Reverts artifacts created by git_init on abort.
 # Only removes what the script created (checks pre-existing state).
-# Usage: _git_init_rollback <had_git> <had_readme>
+# Usage: _git_init_rollback <had_git> <had_readme> <had_gitignore>
 function _git_init_rollback() {
   local had_git="$1"
   local had_readme="$2"
+  local had_gitignore="$3"
+
+  if [[ "$had_gitignore" == false && -f ".gitignore" ]]; then
+    rm -f ".gitignore"
+    printf "%b\n" "$YELLOW""Removed created .gitignore$RESET"
+  fi
 
   if [[ "$had_readme" == false && -f "README.md" ]]; then
     rm -f "README.md"
