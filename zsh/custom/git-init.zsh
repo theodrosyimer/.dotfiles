@@ -11,8 +11,11 @@ alias ginit='git_init'
 #   4. Create .gitignore from GitHub's Node template (if needed, and only beside a package.json)
 #   5. If --local: commit and stop
 #   6. Check if GitHub repo exists
-#      - Exists: prompt to reuse as origin (handles origin conflicts)
+#      - Exists, empty and of the visibility asked for: used as origin, no prompt
+#      - Exists otherwise: prompt to reuse as origin
 #      - New: gh repo create (personal or org)
+#      An origin that is a file on this Mac (a folder, a bundle) is replaced, no prompt;
+#      one on a host that is not this repository is replaced only after a prompt
 #   7. Commit + push
 #
 # Dependencies: git, gh (GitHub CLI, authenticated)
@@ -188,10 +191,20 @@ function git_init() {
 
   local full_repo="$repo_owner/$repo_name"
   local repo_exists=false
+  local repo_facts
 
-  if gh repo view "$full_repo" --json name >/dev/null 2>&1; then
+  # "<is empty> <visibility>", such as "true PRIVATE"
+  if repo_facts="$(gh repo view "$full_repo" --json isEmpty,visibility --jq '"\(.isEmpty) \(.visibility)"' 2>/dev/null)"; then
     repo_exists=true
   fi
+
+  # An empty repository holds nothing to mix with; one of another visibility is asked about, so a
+  # private project never lands in a public repository
+  local is_reused=false
+  [[ "$repo_facts" == "true ${(U)repo_visibility}" ]] && is_reused=true
+
+  local file_origin="$(git remote get-url origin 2>/dev/null)"
+  _git_init_is_file_remote "$file_origin" || file_origin=""
 
   # --- Existing repo: prompt to reuse or abort ---
   if [[ "$repo_exists" == true ]]; then
@@ -204,23 +217,34 @@ function git_init() {
         local existing_origin="$(git remote get-url origin)"
         if [[ "$existing_origin" == "$remote_url" || "$existing_origin" == "https://github.com/$full_repo.git" || "$existing_origin" == "https://github.com/$full_repo" ]]; then
           printf "\n%b\n" "$YELLOW""[dry-run] Remote origin already points to '$full_repo' — no change needed$RESET"
+        elif [[ -n "$file_origin" ]]; then
+          printf "\n%b\n" "$YELLOW""[dry-run] Would replace origin '$file_origin', a file, by '$remote_url'$RESET"
         else
           printf "\n%b\n" "$YELLOW""[dry-run] Would prompt to overwrite origin '$existing_origin' → '$remote_url'$RESET"
         fi
       else
-        printf "\n%b\n" "$YELLOW""[dry-run] Would prompt to use existing repo, then add remote origin: $remote_url$RESET"
+        [[ "$is_reused" == false ]] && printf "\n%b\n" "$YELLOW""[dry-run] Would prompt to use existing repo$RESET"
+        printf "\n%b\n" "$YELLOW""[dry-run] Would add remote origin: $remote_url$RESET"
       fi
     else
-      printf "%b" "$YELLOW""Use it as remote origin? [y/N] $RESET"
-
-      if read -q; then
+      if [[ "$is_reused" == true ]]; then
+        printf "%b\n" "$GREEN""It is empty: using it as remote origin$RESET"
+      else
+        printf "%b" "$YELLOW""Use it as remote origin? [y/N] $RESET"
+        read -q && is_reused=true
         printf "\n"
+      fi
+
+      if [[ "$is_reused" == true ]]; then
 
         # Handle origin: already correct / conflicts / missing
         if git remote get-url origin >/dev/null 2>&1; then
           local existing_origin="$(git remote get-url origin)"
           if [[ "$existing_origin" == "$remote_url" || "$existing_origin" == "https://github.com/$full_repo.git" || "$existing_origin" == "https://github.com/$full_repo" ]]; then
             printf "\n%b\n" "$GREEN""Remote origin already points to '$full_repo'$RESET"
+          elif [[ -n "$file_origin" ]]; then
+            git remote set-url origin "$remote_url"
+            printf "\n%b\n" "$GREEN""Replaced remote origin '$file_origin', a file, by '$remote_url'$RESET"
           else
             printf "\n%b\n" "$YELLOW""Remote origin exists but points to '$existing_origin'$RESET"
             printf "%b" "$YELLOW""Overwrite with '$remote_url'? [y/N] $RESET"
@@ -241,7 +265,6 @@ function git_init() {
           printf "\n%b\n" "$GREEN""Added remote origin '$remote_url'$RESET"
         fi
       else
-        printf "\n"
         printf "\n%b\n" "$RED""Aborted.$RESET"
         _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"
         return 1
@@ -257,10 +280,15 @@ function git_init() {
     if [[ "$dry_run" == true ]]; then
       printf "\n%b\n" "$YELLOW""[dry-run] Would create GitHub repository: $full_repo ($repo_visibility)$RESET"
       [[ -n "$repo_description" ]] && printf "%b\n" "$YELLOW""[dry-run]   description: $repo_description$RESET"
+      [[ -n "$file_origin" ]] && printf "%b\n" "$YELLOW""[dry-run]   in place of origin '$file_origin', a file$RESET"
     else
       printf "\n%b\n" "$GREEN""Creating remote repository...$RESET"
 
+      # gh refuses to add an origin where there is one; the file is put back when gh fails
+      [[ -n "$file_origin" ]] && git remote remove origin
+
       if ! gh repo create "${gh_args[@]}"; then
+        [[ -n "$file_origin" ]] && ! git remote get-url origin >/dev/null 2>&1 && git remote add origin "$file_origin"
         printf "\n%b\n" "$RED""Failed to create GitHub repository$RESET"
         _git_init_rollback "$had_git" "$had_readme" "$had_gitignore"
         return 1
@@ -294,6 +322,18 @@ function git_init() {
     printf "\n%b\n" "$GREEN""Current branch: $YELLOW$(git_get_current_branch_name)$RESET"
     printf "%b\n" "$GREEN""Remote URL: $YELLOW$(git_get_remote_url_from_cwd_as_https)$RESET"
   fi
+}
+
+# Whether a remote's address is a file on this Mac, as git reads one: file://, or a path with no
+# host before its first slash (git@github.com:… and https://… name a host).
+# Usage: _git_init_is_file_remote <address>
+function _git_init_is_file_remote() {
+  local address="$1"
+
+  [[ -z "$address" ]] && return 1
+  [[ "$address" == file://* ]] && return 0
+  [[ "$address" == *://* || "${address%%/*}" == *:* ]] && return 1
+  return 0
 }
 
 # Runs a command or prints dry-run description.
